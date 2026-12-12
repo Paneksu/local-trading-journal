@@ -2333,3 +2333,22 @@ td.abe-c, th.abe-h { padding-right: 12px; white-space: nowrap; }
 .abe-sec .abe-err { color: var(--loss); }
 .abe-sec .abe-tab { margin-top: 12px; }
 .tc3 [data-abe-card] .abe { font-size: inherit; }
+/* „Dzień bez trade'a” w powtórce Backtestu (09.12.2026 «tak, zbuduj»): przycisk przy „Wejdź według rysunku”, okno powodu i notatki, sekcja w Historii szuflady.
+   Stan oznaczonego dnia to tekst w kolorze z kropką (bez podkładki), kolory z tokenów obu motywów. */
+.bt-ord-side .bt-notrade { white-space: nowrap; }
+.bt-ord-side .bt-notrade[aria-pressed="true"] { color: var(--be); }
+/* ::before zajmuje pole dotyku .btn (styles.css), więc kropka stanu to ::after ustawiony przed tekstem */
+.bt-ord-side .bt-notrade[aria-pressed="true"] { display: inline-flex; align-items: center; gap: 6px; }
+.bt-ord-side .bt-notrade[aria-pressed="true"]::after { content: ""; order: -1; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.bt-ntw .bt-nt-f { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 14px; }
+.bt-ntw label.bt-nt-f { align-items: stretch; }
+.bt-ntw textarea.sp-in { width: 100%; min-height: 96px; resize: vertical; font: inherit; line-height: 1.4; }
+.bt-ntw .bt-nt-info { margin: 10px 0 0; }
+.bt-ntw .bt-nt-del { color: var(--loss); }
+.bt-dk-nth { margin: 16px 0 6px; }
+.bt-dk-nt .bt-dk-ntn { max-width: 56ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) {
+  .bt-ord-side .bt-notrade { flex: 1 1 100%; margin-left: 0; height: 34px; }
+  .bt-ord[data-more="false"] .bt-notrade { display: none; }
+  .bt-dk-nt th:nth-child(n+4):nth-child(-n+5), .bt-dk-nt td:nth-child(n+4):nth-child(-n+5) { display: none; }
+}

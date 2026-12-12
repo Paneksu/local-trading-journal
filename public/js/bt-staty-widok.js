@@ -102,8 +102,14 @@ export function mountStats(host, { client, getTrades = () => [], sessionId = nul
     const pct = Number.isFinite(bal) && bal > 0 ? ` (${fmtPct((usd / bal) * 100, 2)})` : '';
     return `${fmtMoney(usd)}${pct}`;
   }
+  // [U] 09.12.2026 «tak, zbuduj» („Dzień bez trade'a”): licznik dni bez sygnału z sesji w zakresie statystyk; to wpisy osobne od trade'ów, więc nie wchodzą do żadnej metryki poniżej
+  function noSignalDays() {
+    const ids = st.scope === 'this' ? [sessionId] : st.scope === 'picked' ? [...(st.picked || [])] : null;
+    return sessList.filter((x) => !ids || ids.includes(x.id)).reduce((a, x) => a + (Array.isArray(x.noTrades) ? x.noTrades.length : 0), 0);
+  }
   function headHtml(ts) {
     const s = summary(ts);
+    const nsd = noSignalDays();
     const usd = usdLine(ts);
     // 1.7-1: trade bez SL nie ma R (P5): liczy się do $ i liczby trade'ów, nie do metryk R
     const noR = s.noR > 0 ? `<p class="note bt-st-few" role="status">${esc(t("Bez R: {n}. Trade bez SL liczy się do wyniku w $ i liczby trade'ów, nie do metryk R.", { n: s.noR }))}</p>` : '';
@@ -115,6 +121,7 @@ export function mountStats(host, { client, getTrades = () => [], sessionId = nul
       ${tile(t('Skuteczność'), esc(fmtPct(s.wr, 0)), t('wygrane z rozstrzygniętych, BE poza liczeniem'))}
       ${tile(t('Średnio na trade'), `<span class="${rcls(s.avgR)}">${esc(R(s.avgR))}</span>`, t('na 1R ryzyka'))}
       ${tile(t('Wynik'), `<span class="${rcls(s.sumR)}">${esc(R(s.sumR))}</span>`, usd ? `${t('suma R wszystkich trade\'ów')} · ${usd}` : t('suma R wszystkich trade\'ów'))}
+      ${nsd ? `<div class="tile" data-nsd="${nsd}"><span class="lbl">${esc(t('Dni bez sygnału'))}</span><span class="val">${esc(String(nsd))}</span><span class="sub">${esc(t('dni oznaczone „Dzień bez trade\'a”, bez wpływu na wynik'))}</span></div>` : ''}
     </div>${few}${noR}`;
   }
 
@@ -207,7 +214,7 @@ export function mountStats(host, { client, getTrades = () => [], sessionId = nul
     const top = `<header class="page-head bt-st-head"><div><h1>${esc(t('Statystyki backtestu'))}</h1><p class="page-sub bt-st-sub">${esc(scopeName)} · ${esc(t.p("{n} trade'ów", ts.length))}</p></div>${onBack ? `<div class="sec-ctl"><button type="button" class="btn" data-st="back">${esc(backLabel || t('Wróć do listy sesji'))}</button></div>` : ''}</header>${scopeHtml()}${notes.map((x) => `<p class="note bt-st-notice" role="status">${esc(x)}</p>`).join('')}`;
     if (err) { host.innerHTML = `${top}<div class="card empty err"><h3>${esc(t('Nie udało się policzyć statystyk'))}</h3><p>${esc(t('Sprawdź, czy dashboard działa.'))}</p></div>`; return; }
     if (!ts.length) {
-      host.innerHTML = `${top}<div class="card empty"><h3>${esc(t("Brak ukończonych trade'ów w tym zakresie"))}</h3><p>${esc(t("Statystyki pojawią się po zamknięciu pierwszego trade'a w replayu."))}</p></div>`;
+      host.innerHTML = `${top}<div class="card empty"><h3>${esc(t("Brak ukończonych trade'ów w tym zakresie"))}</h3><p>${esc(t("Statystyki pojawią się po zamknięciu pierwszego trade'a w replayu."))}</p>${noSignalDays() ? `<p class="note" data-nsd="${noSignalDays()}">${esc(t('Dni bez sygnału: {n}', { n: noSignalDays() }))}</p>` : ''}</div>`;
       return;
     }
     host.innerHTML = `${top}${headHtml(ts)}${equityHtml()}${edgeHtml(ts)}${execHtml(ts)}${abeHtml(ts)}${liveHtml(ts)}`;

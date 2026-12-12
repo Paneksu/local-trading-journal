@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="pl" data-theme="onyx">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<base href="/">
+<title>JustJournal: Dzień bez trade'a, odbiór na prawdziwych świecach</title>
+<!-- Strona odbioru 1.8.2 (testy/backtest-e2e.mjs, sekcja `176`): prawdziwe świece NQ (CPI 2024-03-12), serwer z atrapą Notion, prawdziwa wysyłka (bez atrapy klienta).
+     Scenariusz: przycisk „Dzień bez trade'a” w replayu po narysowaniu opisanego calloutu → wpis w sesji → strona w atrapie Notion (robi runner: Typ Backtest, Kierunek NO TRADE, znacznik
+     [sesja/n20240312], powód i notatka w Notatkach, rysunki z opisem, brak pól wyniku) → drugie oznaczenie tego samego dnia zmienia powód bez drugiej strony → dzień po zamkniętym trade'u odmawia,
+     a trade i saldo bez zmian. Wynik: pre#wynik z JSON-em { checks: [{ tag, ok, msg }], info, fatal }. -->
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/features.css">
+<style>
+  body { margin: 0; background: var(--chrome); color: var(--fg); }
+  #wynik { white-space: pre-wrap; font: 12px ui-monospace, Consolas, monospace; }
+</style>
+</head>
+<body>
+<pre id="wynik">…</pre>
+<script type="module">
+const out = document.getElementById('wynik');
+const checks = [], info = {};
+const rec = (tag, cond, msg) => checks.push({ tag, ok: !!cond, msg });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 20000) => { const t0 = performance.now(); while (performance.now() - t0 < ms) { const v = await fn(); if (v) return v; await sleep(50); } return null; };
+window.addEventListener('error', (e) => rec('błąd strony', false, e.error?.stack || e.message));
+window.addEventListener('unhandledrejection', (e) => rec('błąd strony', false, String(e.reason?.stack || e.reason)));
+const section = async (tag, fn) => { try { await fn(); } catch (e) { rec(tag, false, `sekcja przerwana: ${e && e.stack || e}`); } };
+
+try {
+  try { localStorage.removeItem('thq.bt.open.v1'); localStorage.removeItem('thq.bt.dock.v1'); localStorage.setItem('thq.chart.overlays.v1', JSON.stringify({ sessions: false, pdhl: false })); } catch { /* bez localStorage */ }
+  const { openReplay } = await import('/js/bt-replay.js');
+  const { createSessionClient, newSessionId } = await import('/js/bt-klient.js');
+  const { newSessionDoc } = await import('/js/bt-kreator.js');
+  const { nyAt } = await import('/js/bt-czas.js');
+  const DAY = '2024-03-12';
+  const client = createSessionClient();
+  const doc = newSessionDoc({
+    id: newSessionId(), name: 'Sesja 176 odbiór',
+    def: { instruments: ['NQ'], from: DAY, balance: 50000, risk: { mode: 'pct', value: 1 }, riskBase: 'current', commission: 0, startTime: '09:00', accountId: null, filter: null, excluded: [] },
+    now: Date.now(),
+  });
+  doc.layout = { kind: '1', active: 0, charts: [{ instrument: 'NQ', tf: '1m' }] };
+  await client.create(doc);
+  info.sessionId = doc.id;
+  const RP = openReplay(document.body, { sessionId: doc.id, client, onClosed: () => {}, notionEveryMs: 0 });
+  await RP.ready;
+  const scr = () => document.querySelector('.bt-screen');
+  const P = (sel) => scr().querySelector(`.bt-ord ${sel}`);
+  const dlg = () => document.querySelector('.bt-ntw');
+  await RP.goTo(nyAt(DAY, '10:30')); await sleep(200);
+  const cur = RP.cursor();
+  const callout = { id: 'e176', kind: 'callout', text: 'CPI, brak sygnału po wyjściu danych', points: [{ time: cur - 600, price: 17900 }, { time: cur - 300, price: 17930 }], style: { color: '#112233', width: 2, textColor: '#ffeedd', fontSize: 14, backgroundColor: '#445566', transparency: 40, text: 'CPI, brak sygnału po wyjściu danych' } };
+  RP.drawings().set('NQ', { v: 1, lib: '0.6.2', at: new Date().toISOString(), d: [callout] });
+  await sleep(100);
+  const bal0 = JSON.stringify(RP.accountState());
+
+  await section('oznaczenie', async () => {
+    P('[data-o="notrade"]').click();
+    const d = await until(() => dlg(), 3000);
+    rec('oznaczenie', !!d, 'przycisk otwiera okno');
+    if (!d) return;
+    d.querySelector('[data-ntr="off-hours"]').click();
+    d.querySelector('textarea').value = 'czekałem na sesję londyńską, potem dane i brak setupu';
+    d.querySelector('[data-nt="yes"]').click();
+    await until(() => !dlg(), 3000);
+    const x = RP.doc().noTrades?.[0];
+    rec('oznaczenie', RP.doc().noTrades?.length === 1 && x?.id === 'n20240312' && x.reason === 'off-hours', `wpis w sesji: ${x?.id} / ${x?.reason}`);
+    rec('oznaczenie', RP.doc().trades.length === 0 && JSON.stringify(RP.accountState()) === bal0, 'zero trade\'ów, saldo i equity bez zmian');
+    // serwer wysłał wpis do atrapy: stan w pliku sesji = sent
+    const sent = await until(async () => { await client.flush(); const s = await client.load(doc.id); return s.noTrades?.[0]?.notion?.state === 'sent' ? s : null; }, 20000);
+    rec('oznaczenie', !!sent, `stan wysyłki w pliku sesji: ${sent?.noTrades?.[0]?.notion?.state ?? '(brak „sent” w 20 s)'}`);
+    info.notionId = sent?.noTrades?.[0]?.notion?.id || null;
+    info.drawingsInEntry = x?.drawings?.d?.length ?? 0;
+  });
+
+  await section('edycja', async () => {
+    P('[data-o="notrade"]').click();
+    const d = await until(() => dlg(), 3000);
+    rec('edycja', !!d && d.querySelector('[data-ntr="off-hours"]').getAttribute('aria-pressed') === 'true', 'drugie oznaczenie otwiera wpis z poprzednim powodem');
+    if (!d) return;
+    d.querySelector('[data-ntr="other"]').click();
+    d.querySelector('textarea').value = 'zmiana: inny powód, notatka po edycji';
+    d.querySelector('[data-nt="yes"]').click();
+    await until(() => !dlg(), 3000);
+    const edited = await until(async () => { await client.flush(); const s = await client.load(doc.id); const n = s.noTrades?.[0]; return n?.reason === 'other' && n.notion?.state === 'sent' && n.notion.edited >= n.jEdited ? s : null; }, 20000);
+    rec('edycja', !!edited && edited.noTrades.length === 1, `po edycji wciąż jeden wpis, wysłany (${edited?.noTrades?.length})`);
+    info.notionIdAfter = edited?.noTrades?.[0]?.notion?.id || null;
+    rec('edycja', !!info.notionId && info.notionId === info.notionIdAfter, `ta sama strona Notion po edycji (${info.notionId} / ${info.notionIdAfter})`);
+  });
+
+  await section('trade', async () => {
+    // inny dzień z zamkniętym trade'em: oznaczenie odmawia
+    await RP.goTo(nyAt('2024-03-13', '10:00')); await sleep(300);
+    P('[name="sl"]').value = '10'; P('[name="sl"]').dispatchEvent(new Event('input', { bubbles: true }));
+    P('[data-o="buy"]').click();
+    await until(() => RP.book().positions.NQ, 4000);
+    P('[data-o="close"]').click();
+    await until(() => RP.doc().trades.length === 1, 4000);
+    P('[data-o="notrade"]').click();
+    await sleep(300);
+    rec('trade', RP.doc().trades.length === 1 && !dlg() && RP.doc().noTrades.length === 1, 'dzień z trade\'em odmawia, wpis z 2024-03-12 został, trade jeden');
+    const s = await until(async () => { await client.flush(); const x = await client.load(doc.id); return x.trades[0]?.notion?.state === 'sent' ? x : null; }, 20000);
+    rec('trade', !!s, 'trade wysłany do Notion obok wpisu dnia bez trade\'a');
+    info.tradeId = s?.trades?.[0]?.id || null;
+  });
+} catch (e) {
+  checks.push({ tag: 'błąd strony', ok: false, msg: String(e?.stack || e) });
+}
+out.textContent = JSON.stringify({ checks, info });
+</script>
+</body>
+</html>

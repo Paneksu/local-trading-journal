@@ -25,6 +25,8 @@ import { emptyBook, advance, MULT, TICK, autoBePrice, tpPlan } from './bt-wypeln
 import { tpOrder } from './bt-drabinka.js';
 import { toTrade, nextTradeId, mountJournal, todoOf, setupSuggestions, pxText } from './bt-journal.js';
 import { isUnsent, needsUpdate } from './bt-notion.js';
+import { upsertNoTrade, removeNoTrade, restoreNoTrade, noTradeOf, dayDrawings, isNoTradeId, tradesOn, reasonLabel } from './bt-notrade.js';
+import { openNoTradeDialog } from './bt-notrade-okno.js';
 import { account as accountOf, openPL, riskBalance, commissionOf, createExcursionTracker } from './bt-konto.js';
 import { mountDock } from './bt-szuflada.js';
 import { openJournalWindow, journalMaxT } from './bt-journal-okno.js';
@@ -530,12 +532,14 @@ export function openReplay(root, { sessionId, client = createSessionClient(), lo
       // zapis wysłany przy zamykaniu replayu musi się skończyć przed odczytem pliku (inaczej load wyprzedza zapis, a nasz zapis nadpisuje plik starszą wersją)
       await client.flush().catch(() => {});
       const d = await client.load(sessionId);
-      const index = (d.trades || []).findIndex((y) => y && y.id === id);
+      // 09.12.2026: numer n<RRRRMMDD> to wpis „Dzień bez trade'a” (doc.noTrades), reszta to trade'y sesji
+      const isNt = isNoTradeId(id);
+      const index = (isNt ? d.noTrades || [] : d.trades || []).findIndex((y) => y && y.id === id);
       if (index < 0) return false;
-      const [removed] = d.trades.splice(index, 1);
-      d.tradeSeq = Math.max(Number(d.tradeSeq) || 0, Number(String(id).slice(1)) || 0);
+      const [removed] = (isNt ? d.noTrades : d.trades).splice(index, 1);
+      if (!isNt) d.tradeSeq = Math.max(Number(d.tradeSeq) || 0, Number(String(id).slice(1)) || 0);
       await client.save(d, { now: true });
-      notify(t('Trade usunięty'), { ms: 9000, action: { label: t('Cofnij'), undo: true, run: () => undoDelete(removed, index) } });
+      notify(isNt ? t('Dzień bez trade\'a usunięty') : t('Trade usunięty'), { ms: 9000, action: { label: t('Cofnij'), undo: true, run: () => undoDelete(removed, index) } });
       return true;
     } catch (e) { notify(failText(e, 'delete'), { error: true }); return false; }
   }
@@ -544,8 +548,10 @@ export function openReplay(root, { sessionId, client = createSessionClient(), lo
     try { back = await client.restoreTrade(sessionId, removed.id); } catch (e) { notify(failText(e, 'restore'), { error: true }); return false; }
     removed.notion = { id: null, state: 'pending', error: null };
     let ok = false;
+    const isNt = isNoTradeId(removed.id);
     if (!closed && doc) {
-      if (!(doc.trades || []).some((y) => y && y.id === removed.id)) (doc.trades ||= []).splice(Math.min(index, doc.trades.length), 0, removed);
+      if (isNt) restoreNoTrade(doc, removed, index);
+      else if (!(doc.trades || []).some((y) => y && y.id === removed.id)) (doc.trades ||= []).splice(Math.min(index, doc.trades.length), 0, removed);
       computeAccount(); paintBar(); paintDock();
       ok = await saveNow();
     } else {
@@ -553,7 +559,8 @@ export function openReplay(root, { sessionId, client = createSessionClient(), lo
       try {
         await client.flush().catch(() => {});
         const d = await client.load(sessionId);
-        if (!(d.trades || []).some((y) => y && y.id === removed.id)) (d.trades ||= []).splice(Math.min(index, d.trades.length), 0, removed);
+        if (isNt) restoreNoTrade(d, removed, index);
+        else if (!(d.trades || []).some((y) => y && y.id === removed.id)) (d.trades ||= []).splice(Math.min(index, d.trades.length), 0, removed);
         await client.save(d, { now: true });
         ok = true;
       } catch { ok = false; }
@@ -565,8 +572,78 @@ export function openReplay(root, { sessionId, client = createSessionClient(), lo
     }
     // strona wróciła z kosza: wysyłka rozpoznaje ją po znaczniku i podpina, bez dubla; trade bez strony czeka jak każdy niewysłany
     if (back?.restored) { if (!closed && doc) sendNotion({}); else client.notion({ sessionId }).catch(() => {}); }
-    notify(t('Trade przywrócony'));
+    notify(isNt ? t('Dzień bez trade\'a przywrócony') : t('Trade przywrócony'));
     return true;
+  }
+
+  // ---- „Dzień bez trade'a” ----
+  // [U] 09.12.2026 «tutaj jak juz mam opisane i chce oznaczyc jako dzien bez trade», «tak, zbuduj». Przycisk przy „Wejdź według rysunku” otwiera okno z powodem i notatką. Wpis idzie do doc.noTrades
+  // (nigdy do doc.trades: saldo, equity, P&L, historia pozycji, MAE/MFE i statystyki trade'ów go nie widzą), niesie rysunki dnia z wykresu aktywnego instrumentu i trafia do Notion jako strona
+  // NO TRADE ze znacznikiem sesji. Drugie oznaczenie tego samego dnia edytuje ten sam wpis i tę samą stronę. Usunięcie: strona do kosza Notion + „Cofnij”, jak trade.
+  let ntBusy = false, ntSig = '';
+  const ntFail = (e) => (e?.code === 'has-trades' ? t('Ten dzień ma trade albo otwartą pozycję, więc nie jest dniem bez trade\'a.') : t('Nie udało się zapisać dnia bez trade\'a.'));
+  async function markNoTrade({ day = curDay || nyDayOf(cursor), instrument = '' } = {}) {
+    if (!doc || closed || ntBusy) return false;
+    if (stale) { notify(t('Sesja zmieniła się w innej karcie. Otwórz ją ponownie.'), { error: true }); return false; }
+    pause();
+    const entry = noTradeOf(doc, day);
+    // R3 (przegląd 4e0cd7e, 12.12.2026): edycja istniejącego wpisu zachowuje jego instrument (Notion dostaje tylko notatkę, tytuł i pole Instrument zostają)
+    const inst = instrument && sessionInstruments().includes(instrument) ? instrument : (entry?.instrument && sessionInstruments().includes(entry.instrument) ? entry.instrument : curInst());
+    if (tradesOn(doc, day)) { notify(ntFail({ code: 'has-trades' }), { error: true }); return false; }
+    const mine = dayDrawings(store ? store.snapshot(inst) : null, day);
+    const fam = symOf(inst);
+    const other = [...new Set(sessionInstruments().map(symOf))].filter((x) => x !== fam).reduce((a, x) => a + dayDrawings(store ? store.snapshot(x) : null, day).d.length, 0);
+    ntBusy = true;
+    try {
+      const r = await openNoTradeDialog({ day, dayLabel: dayLabel(day), entry, instrument: inst, drawings: mine.d.length, other });
+      if (!r || closed || !doc) return false;
+      if (r.action === 'delete') return entry ? await deleteNoTrade(entry.id) : false;
+      let out;
+      try { out = upsertNoTrade(doc, { day, instrument: inst, reason: r.reason, notes: r.notes, at: cursor, now: now(), drawings: mine }); } catch (e) { notify(ntFail(e), { error: true }); return false; }
+      ntSig = ''; paintBar(); paintDock();
+      if (!(await saveNow())) return false;
+      notify(out.created ? t('Dzień bez trade\'a zapisany: {day}', { day }) : t('Dzień bez trade\'a zmieniony: {day}', { day }));
+      // wysyłka jak przy trade'ach: od razu, bez czekania; zmiana wpisu już wysłanego aktualizuje tę samą stronę
+      sendNotion({});
+      return true;
+    } finally { ntBusy = false; }
+  }
+  async function deleteNoTrade(id) {
+    if (deleting || closed || stale || !doc) return false;
+    if (!(doc.noTrades || []).some((y) => y && y.id === id)) return false;
+    deleting = true;
+    document.documentElement.setAttribute('data-deleting', '1');
+    try {
+      let skip = false;
+      for (;;) {
+        try { await client.trashTrade(sessionId, id, { skipNotion: skip }); break; } catch (e) {
+          if (closed) return false;
+          if (e?.code === 'notion-missing' && !skip) {
+            const go = await confirm({ title: t('Nie znaleziono strony w Notion'), text: t('W Notion nie ma strony tego dnia bez trade\'a albo integracja nie ma do niej dostępu. Usunąć wpis tylko z aplikacji? Niczego w Notion nie zmienię.'), ok: t('Usuń tylko z aplikacji'), danger: true });
+            if (!go || closed) return false;
+            skip = true; continue;
+          }
+          notify(failText(e, 'delete'), { error: true });
+          return false;
+        }
+      }
+      if (closed || !doc) return finishClosed(id);
+      const out = removeNoTrade(doc, id);
+      if (!out) return false;
+      ntSig = ''; paintBar(); paintDock();
+      const saved = await saveNow();
+      notify(saved ? t('Dzień bez trade\'a usunięty') : t('Dzień bez trade\'a usunięty, ale zapis sesji się nie udał. Cofnij przywróci stronę w Notion.'), { ms: 9000, error: !saved, action: { label: t('Cofnij'), undo: true, run: () => undoDelete(out.removed, out.index) } });
+      return true;
+    } finally { deleting = false; document.documentElement.removeAttribute('data-deleting'); }
+  }
+  // przycisk przy „Wejdź według rysunku” pokazuje, że bieżący dzień jest już oznaczony (aria-pressed; wygląd w features.css)
+  function paintNoTradeBtn() {
+    const b = $('.bt-notrade');
+    const on = !!(doc && noTradeOf(doc, curDay));
+    const sig = String(on);
+    if (!b || sig === ntSig) return;
+    ntSig = sig;
+    b.setAttribute('aria-pressed', sig);
   }
 
   // ---- E1: panel journalingu w rogu wykresu instrumentu (opcjonalny, replay na niego nie czeka) i lista „do uzupełnienia” ----
@@ -618,7 +695,8 @@ export function openReplay(root, { sessionId, client = createSessionClient(), lo
     paintBar();
   }
   // ---- Notion (E2, K: od razu) ----
-  const unsent = () => (doc?.trades || []).filter(isUnsent);
+  // trade'y i wpisy dni bez trade'a (doc.noTrades) czekają na Notion tak samo: wspólny licznik i „Zapisz do Notion”
+  const unsent = () => [...(doc?.trades || []), ...(doc?.noTrades || [])].filter(isUnsent);
   function paintNotion() {
     const n = unsent(), errs = n.filter((x) => x.notion?.state === 'error');
     const lab = $('.bt-notion'), b = $('[data-bt="notion"]');
@@ -644,7 +722,7 @@ export function openReplay(root, { sessionId, client = createSessionClient(), lo
     try {
       const r = await client.notion({ sessionId, ...opts });
       if (closed || !doc) return r;
-      for (const x of doc.trades || []) if (x && r?.notion?.[x.id]) x.notion = r.notion[x.id];
+      for (const x of [...(doc.trades || []), ...(doc.noTrades || [])]) if (x && r?.notion?.[x.id]) x.notion = r.notion[x.id];
       // wiersze Historii pokazują stan wysyłki, więc po odpowiedzi serwera odświeżamy też szufladę (po Cofnij stan wraca do „wysłany” bez ruchu kursora)
       paintDock();
       const note = (x) => { if (Date.now() >= pinUntil) msg(x); };
@@ -718,13 +796,16 @@ export function openReplay(root, { sessionId, client = createSessionClient(), lo
     const rwNow = isRewound(), seen = (tm) => !rwNow || !Number.isFinite(tm) || tm <= cursor;
     const orders = (b.orders || []).filter((o) => seen(o.placedT)).map((o) => { const sl = o.intent === 'add' ? b.positions[o.instrument]?.sl : o.sl; return { id: o.id, instrument: o.instrument, side: o.side, type: o.type, intent: o.intent || 'open', qty: o.qty, price: o.price, sl: o.sl, tp: o.tp, risk: sl != null ? Math.abs(o.price - sl) * (MULT_OF(o.instrument)) * o.qty : null }; });
     const rw = stale || cursor < (b.hw || 0);
-    return { positions, orders, trades: (doc.trades || []).filter((x) => x && Number.isFinite(x.exitT) && seen(x.exitT)), rw, fmtTime: (s) => (Number.isFinite(s) ? `${dayLabelShort(s)} ${hmsTz(s)}` : '–') };
+    // dni bez trade'a: widoczne, gdy kursor stoi już po chwili oznaczenia (po cofnięciu kursora wcześniejsze „jeszcze nie padły”)
+    const noTrades = (doc.noTrades || []).filter((x) => x && seen(x.at));
+    return { positions, orders, noTrades, trades: (doc.trades || []).filter((x) => x && Number.isFinite(x.exitT) && seen(x.exitT)), rw, fmtTime: (s) => (Number.isFinite(s) ? `${dayLabelShort(s)} ${hmsTz(s)}` : '–') };
   }
   const excTrack = createExcursionTracker();
   function paintDock() { if (dock) dock.paint(dockModel()); }
 
   let clockTz = '';
   function paintBar() {
+    paintNoTradeBtn();
     const d = curDay;
     $('.bt-name').textContent = doc.name || '';
     $('.bt-date').textContent = d ? dayLabel(d) : '';
@@ -1655,6 +1736,7 @@ export function openReplay(root, { sessionId, client = createSessionClient(), lo
       onReturn: () => { pause(); goTo(doc.book.hw); },
       // M: skróty w podpowiedziach Kup/Sprzedaj/BE/Zamknij i pamięć SL/TP (przeglądarka)
       getSkroty: () => skrotyNow, storage,
+      onNoTrade: () => { markNoTrade(); },
     });
     // L: szuflada pozycji, zleceń i historii (K zostawił miejsce `.bt-dock`)
     dock = mountDock($('.bt-dock'), {
@@ -1662,6 +1744,8 @@ export function openReplay(root, { sessionId, client = createSessionClient(), lo
       onAction: (kind, { instrument: k, id, field, price, rows }) => {
         if (kind === 'journal') { openJournalWin(id); return; }
         if (kind === 'delete') { deleteTrade(id); return; }
+        if (kind === 'nt-edit') { const x = (doc.noTrades || []).find((y) => y && y.id === id); if (x) markNoTrade({ day: x.day, instrument: x.instrument }); return; }
+        if (kind === 'nt-delete') { deleteNoTrade(id); return; }
         if (!orders) return;
         if (kind === 'be') orders.beFor(k);
         else if (kind === 'half') orders.closePct(k, 50);

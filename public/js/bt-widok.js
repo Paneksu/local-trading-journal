@@ -95,12 +95,15 @@ export function createBacktestView({ client = createSessionClient(), getAccounts
     try { s = (await client.list()).find((x) => x.id === id) || null; } catch { s = null; }
     if (!s) { notify(t('Nie ma takiej sesji backtestu.'), { error: true }); refresh(); return; }
     const total = s.trades || 0;
-    let unsent = s.unsent || 0;
+    // 09.12.2026: niewysłane wpisy „Dzień bez trade'a” też trzymają ostrzeżenie (wysyłka sesji niesie je razem z trade'ami), ale nie są trade'ami w liczniku „w Notion”
+    const unsentTrades = s.unsent || 0;
+    let unsent = unsentTrades + (s.noTradesUnsent || 0);
     const name = s.name || s.id;
-    const noteOf = () => (unsent ? t("Uwaga: niewysłanych do Notion trade'ów: {n}. Po usunięciu sesji wrócisz do nich tylko przez „Cofnij” albo z folderu usuniętych sesji.", { n: unsent }) : '');
+    // R6 (przegląd 4e0cd7e, 12.12.2026): dni bez trade'a mają w ostrzeżeniu własną liczbę, nie wchodzą do „trade'ów”
+    const noteOf = () => (s.noTradesUnsent ? t("Uwaga: niewysłanych do Notion: trade'ów {n}, dni bez trade'a {d}. Po usunięciu sesji wrócisz do nich tylko przez „Cofnij” albo z folderu usuniętych sesji.", { n: unsentTrades, d: s.noTradesUnsent }) : unsent ? t("Uwaga: niewysłanych do Notion trade'ów: {n}. Po usunięciu sesji wrócisz do nich tylko przez „Cofnij” albo z folderu usuniętych sesji.", { n: unsent }) : '');
     const ok = await confirm({
       title: t('Usunąć sesję „{name}”?', { name }),
-      text: `${t("Trade'ów w sesji: {n}", { n: total })}, ${t('w Notion: {n}', { n: total - unsent })}. ${t("Trade'y wysłane do Notion zostają w bazie Trade'y; usuwasz tylko sesję z tego komputera (kursor, zlecenia, rysunki, niewysłane trade'y).")}`,
+      text: `${t("Trade'ów w sesji: {n}", { n: total })}, ${t('w Notion: {n}', { n: total - unsentTrades })}. ${t("Trade'y wysłane do Notion zostają w bazie Trade'y; usuwasz tylko sesję z tego komputera (kursor, zlecenia, rysunki, niewysłane trade'y).")}`,
       note: noteOf(), ok: t('Usuń sesję'), danger: true,
       extra: unsent ? { label: t('Najpierw wyślij do Notion'), run: async (btn, noteEl) => {
         btn.disabled = true; btn.setAttribute('aria-busy', 'true');

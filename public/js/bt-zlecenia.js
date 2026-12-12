@@ -326,7 +326,7 @@ export function menuItems(c) {
 
 // 1.7-5: nazwy pól cen kolejnych wierszy listy TP w bilecie (pierwszy zostaje `tp`: starsze testy i pamięć panelu)
 const TPN = ['tp', 'tp2', 'tp3', 'tp4'];
-export function mountOrders(host, { getBook, setBook, getLast, getCursor, instrument, instruments = null, risk, commission = () => 0, chart = null, onEvent = () => {}, onReturn = () => {}, lock = () => '', onCommit = () => {}, getDrawing = () => null, useDrawing = () => {}, getSkroty = () => ({}), storage = globalThis.localStorage, getPresets = () => [], getActivePreset = () => null, onPreset = () => {}, getBeOffset = () => 0, getRealLast = null, pastNote = () => '', say = () => {}, clock = () => '' }) {
+export function mountOrders(host, { getBook, setBook, getLast, getCursor, instrument, instruments = null, risk, commission = () => 0, chart = null, onEvent = () => {}, onReturn = () => {}, lock = () => '', onCommit = () => {}, getDrawing = () => null, useDrawing = () => {}, getSkroty = () => ({}), storage = globalThis.localStorage, getPresets = () => [], getActivePreset = () => null, onPreset = () => {}, getBeOffset = () => 0, getRealLast = null, pastNote = () => '', say = () => {}, clock = () => '', onNoTrade = () => {} }) {
   const inst = () => (typeof instrument === 'function' ? instrument() : instrument);
   const riskBalance = () => { const r = typeof risk === 'function' ? risk() : risk; return Number(r?.balance); };
   const sessionRisk = () => { const r = typeof risk === 'function' ? risk() : risk; return !r ? NaN : r.mode === 'pct' ? (Number(r.balance) * Number(r.value)) / 100 : Number(r.value); };
@@ -368,6 +368,7 @@ export function mountOrders(host, { getBook, setBook, getLast, getCursor, instru
         <button type="button" class="btn bt-buy" data-o="buy"><span class="bt-ord-k">${esc(t('Kup'))}</span><span class="bt-ord-px"></span><span class="bt-ord-mode"></span></button>
         <button type="button" class="btn bt-sell" data-o="sell"><span class="bt-ord-k">${esc(t('Sprzedaj'))}</span><span class="bt-ord-px"></span><span class="bt-ord-mode"></span></button>
         <button type="button" class="btn sm bt-draw" data-o="draw">${esc(t('Wejdź według rysunku'))}</button>
+        <button type="button" class="btn sm bt-notrade" data-o="notrade" aria-pressed="false" aria-haspopup="dialog" title="${esc(t('Oznacz ten dzień powtórki jako dzień bez wejścia: powód i notatka trafią do Notion'))}">${esc(t('Dzień bez trade\'a'))}</button>
       </div>
       <p class="bt-ord-prev" role="status" aria-live="polite" hidden></p>
       <div class="bt-ord-presets">
@@ -1062,6 +1063,8 @@ export function mountOrders(host, { getBook, setBook, getLast, getCursor, instru
     const o = b.dataset.o;
     if (o === 'buy' || o === 'sell') submit(o);
     else if (o === 'draw') fromDrawing();
+    // 09.12.2026 «tak, zbuduj»: przycisk „Dzień bez trade'a” stoi przy „Wejdź według rysunku”, a okno powodu i notatki otwiera replay (ma sesję, rysunki i Notion)
+    else if (o === 'notrade') onNoTrade();
     else if (o === 'close') closeNow();
     else if (o === 'be') beFor(inst());
     else if (o === 'partial') { flash = ''; act(closePartial(book(), inst(), Number(field('part').value), getLast())); }

@@ -2,6 +2,18 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/), wersje: [semver](https://semver.org/).
 
+## [1.9.0] · 2026-12-12
+
+### PL
+- Dodane: dzień bez trade'a w Backteście. Przycisk „Dzień bez trade'a” w panelu zleceń, obok „Wejdź według rysunku”, otwiera okno z powodem (brak setupu, BE za blisko, poza godzinami, inny) i notatką. Wpis idzie do Notion jako strona typu Backtest z kierunkiem NO TRADE, datą dnia (czas NY), powodem i notatką w polu Notatki oraz rysunkami tego dnia z aktywnego wykresu. Nie zmienia salda, equity ani statystyk trade'ów; statystyki sesji mają nowy kafelek „Dni bez sygnału”.
+- Ponowne oznaczenie tego samego dnia zmienia ten sam wpis i tę samą stronę w Notion. Wpisy widać w szufladzie (Historia, sekcja „Dni bez trade'a”), gdzie można je zmienić albo usunąć z Cofnij. Dnia z trade'em (wejściem albo wyjściem) ani dnia, w którym trzymasz otwartą pozycję, nie da się oznaczyć.
+- Notion: bez migracji i bez nowych pól.
+
+### EN
+- Added: day with no trade in Backtest. The "Day with no trade" button in the order panel, next to "Enter from drawing", opens a window with a reason (no setup, BE too close, outside hours, other) and a note. The entry goes to Notion as a Backtest page with direction NO TRADE, the day's date (NY time), the reason and note in the Notes field, and that day's drawings from the active chart. It does not change balance, equity or trade statistics; session statistics get a new "Days with no signal" tile.
+- Marking the same day again edits the same entry and the same Notion page. Entries are listed in the drawer (History, "Days with no trade" section), where you can edit them or delete them with Undo. A day with a trade (entry or exit) or a day in which you hold an open position cannot be marked.
+- Notion: no migration and no new fields.
+
 ## [1.8.1] · 2026-11-05
 
 ### PL

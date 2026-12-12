@@ -11,6 +11,7 @@ import { pxText } from './bt-journal.js';
 import { journalState } from './bt-notion.js';
 import { TICK, MULT } from './bt-wypelnienia.js';
 import { priceText } from './bt-czas.js';
+import { reasonLabel } from './bt-notrade.js';
 
 export const DOCK_KEY = 'thq.bt.dock.v1'; // wybrana zakładka i zwinięcie (preferencja przeglądarki)
 const TABS = ['pos', 'ord', 'hist'];
@@ -96,8 +97,24 @@ export function mountDock(host, { storage = globalThis.localStorage, onAction = 
       ${cell('qty')}${cell('price')}${cell('sl')}${cell('tp')}${cell('risk')}
       <td class="bt-dk-a"><button type="button" class="btn sm" data-dka="cancel" data-id="${esc(o.id)}">${esc(t('Anuluj'))}</button></td></tr>`).join('')}</tbody></table>`;
   }
+  // [U] 09.12.2026 «tak, zbuduj» („Dzień bez trade'a”): dni bez wejścia osobno od trade'ów (nie mają wyniku), z powodem, notatką, liczbą rysunków, stanem wysyłki i akcjami
+  function ntRows(m) {
+    const xs = m.noTrades || [];
+    if (!xs.length) return '';
+    const L = STATE_LABEL();
+    const head = th([[t('Dzień')], [t('Instrument')], [t('Powód')], [t('Notatka')], [t('Rysunki'), 1], [t('Stan'), 0, 'bt-dk-stc'], ['']]);
+    const rows = xs.map((x) => {
+      // wpis dnia bez trade'a nie ma opisu Journala: „opisany” i „do opisania” znaczą tu tylko, że wysyłka do Notion jeszcze nie poszła
+      // R6 (przegląd 4e0cd7e, 12.12.2026): nowy, jeszcze niewysłany wpis czeka na wysyłkę (nie jest „zmieniony”); zmieniony po wysyłce zostaje „zmieniony, czeka na wysyłkę”
+      const js = journalState(x), st = js === 'done' || js === 'todo' ? 'changed' : js, label = st === 'changed' && !x.notion?.id ? t('czeka na wysyłkę') : L[st];
+      return `<tr data-row="${esc(x.id)}"><td>${esc(x.day)}</td><td>${esc(x.instrument)}</td><td>${esc(reasonLabel(x.reason, t))}</td><td class="bt-dk-ntn" title="${esc(x.notes || '')}">${esc(x.notes || '–')}</td>
+        <td class="num">${esc((x.drawings?.d || []).length)}</td><td class="bt-dk-stc"><span class="bt-st-j" data-st="${st}" title="${esc(x.notion?.error || '')}">${esc(label)}</span></td>
+        <td class="bt-dk-a"><button type="button" class="btn sm" data-dka="nt-edit" data-id="${esc(x.id)}">${esc(t('Zmień'))}</button><button type="button" class="btn sm ghost bt-dk-del" data-dka="nt-delete" data-id="${esc(x.id)}" aria-label="${esc(t('Usuń dzień bez trade\'a {day}', { day: x.day }))}">${esc(t('Usuń'))}</button></td></tr>`;
+    }).join('');
+    return `<h3 class="lbl bt-dk-nth">${esc(t('Dni bez trade\'a'))} (${xs.length})</h3><table class="tbl bt-dk-t bt-dk-nt">${head}<tbody>${rows}</tbody></table>`;
+  }
   function histRows(m) {
-    if (!m.trades.length) return `<p class="note bt-dk-empty">${esc(t('Zamknięte trade\'y pojawią się tutaj.'))}</p>`;
+    if (!m.trades.length) return `<p class="note bt-dk-empty">${esc(t('Zamknięte trade\'y pojawią się tutaj.'))}</p>${ntRows(m)}`;
     const L = STATE_LABEL();
     const head = th([['#'], [t('Instrument')], [t('Kierunek')], [t('Ilość'), 1], [t('Wejście'), 1], [t('Wyjście'), 1], ['P&L', 1], ['R', 1], ['MAE / MFE', 1], [t('Setup')], [t('Stan'), 0, 'bt-dk-stc'], ['']]);
     const rows = [...m.trades].reverse().map((x) => {
@@ -109,7 +126,7 @@ export function mountDock(host, { storage = globalThis.localStorage, onAction = 
         <td>${esc(x.setup || '–')}</td><td class="bt-dk-stc"><span class="bt-st-j" data-st="${st}" title="${esc(x.notion?.error || '')}">${esc(L[st])}</span></td>
         <td class="bt-dk-a"><button type="button" class="btn sm" data-dka="journal" data-id="${esc(x.id)}">Journal</button><button type="button" class="btn sm ghost bt-dk-del" data-dka="delete" data-id="${esc(x.id)}" aria-label="${esc(t('Usuń trade {id}', { id: x.id }))}">${esc(t('Usuń'))}</button></td></tr>`;
     }).join('');
-    return `<table class="tbl bt-dk-t bt-dk-hist">${head}<tbody>${rows}</tbody></table>`;
+    return `<table class="tbl bt-dk-t bt-dk-hist">${head}<tbody>${rows}</tbody></table>${ntRows(m)}`;
   }
   // komórka SL/TP: przycisk z tekstem, albo (w edycji) pole ceny, którego paint nie rusza
   let editing = null;
@@ -163,7 +180,7 @@ export function mountDock(host, { storage = globalThis.localStorage, onAction = 
     host.querySelector('[data-n="ord"]').textContent = m.orders.length ? `(${m.orders.length})` : '';
     host.querySelector('[data-n="hist"]').textContent = m.trades.length ? `(${m.trades.length})` : '';
     if (!pref.open) return;
-    const s = JSON.stringify([pref.tab, pref.tab === 'pos' ? m.positions.map((p) => [p.instrument, p.dir, p.entryT, p.qty, p.openQty, expanded.has(p.instrument), (p.fills || []).length, (p.exits || []).length]) : pref.tab === 'ord' ? m.orders.map((o) => o.id) : m.trades.map((x) => [x.id, journalState(x), x.setup, x.pnl, x.notion?.error || '', x.reverseOf || ''])]);
+    const s = JSON.stringify([pref.tab, pref.tab === 'pos' ? m.positions.map((p) => [p.instrument, p.dir, p.entryT, p.qty, p.openQty, expanded.has(p.instrument), (p.fills || []).length, (p.exits || []).length]) : pref.tab === 'ord' ? m.orders.map((o) => o.id) : [m.trades.map((x) => [x.id, journalState(x), x.setup, x.pnl, x.notion?.error || '', x.reverseOf || '']), (m.noTrades || []).map((x) => [x.id, journalState(x), x.reason, x.notes, x.notion?.error || '', (x.drawings?.d || []).length])]]);
     if (s !== sig) {
       sig = s; editing = null;
       body.innerHTML = pref.tab === 'pos' ? posRows(m) : pref.tab === 'ord' ? ordRows(m) : histRows(m);

@@ -17,7 +17,7 @@ const ROOT = H.ROOT;
 const DATA = path.resolve(process.env.TEST_CONFIG_DIR || 'R:/PROJEKTY/trading-hq-wt/backtest-dane');
 const WYNIKI = path.resolve(process.env.WYNIKI || 'R:/PROJEKTY/trading-hq-wt/backtest-wyniki');
 const PORT = Number(process.env.TEST_PORT || 4331), MOCK = Number(process.env.ATRAPA_PORT || 4399);
-const ONLY = (process.env.ONLY || 'indeks,wydajnosc,scenariusz,L,171,172,173,174,175').split(',');
+const ONLY = (process.env.ONLY || 'indeks,wydajnosc,scenariusz,L,171,172,173,174,175,176').split(',');
 const die = (m) => { console.error(m); process.exit(2); };
 const inside = (p, d) => path.resolve(p).toLowerCase().startsWith(path.resolve(d).toLowerCase() + path.sep) || path.resolve(p).toLowerCase() === path.resolve(d).toLowerCase();
 if (PORT === 4321 || MOCK === 4321) die('Port 4321 to prawdziwy dashboard: odbiór działa tylko na instancji testowej.');
@@ -209,6 +209,27 @@ try {
       `stron ${mine.length}, wyjście ${pr['Cena wyjścia']?.number}/${tr.exitPrice}, P&L ${pr['P&L $']?.number}/${tr.pnl}, TP ${pr.TP?.number}/${tr.tp}, R ${pr.R?.number}/${tr.r}`);
   }
 
+  // 1.8.2 (Dzień bez trade'a): przycisk w replayu na prawdziwych świecach NQ, prawdziwa wysyłka do atrapy Notion: strona z Typ Backtest, Kierunek NO TRADE, znacznikiem [sesja/n20240312],
+  // powodem w Notatkach i rysunkami dnia; drugie oznaczenie zmienia tę samą stronę (bez dubla); dzień z trade'em odmawia, a trade trafia do Notion obok
+  if (ONLY.includes('176')) {
+    const res = await page('backtest-176-e2e.html', { timeoutMs: 300_000, shot: path.join(WYNIKI, 'dzien-bez-trade-e2e.png') });
+    report.p176 = res.info || {};
+    tagged(res, 'oznaczenie', "backtest-176: Dzień bez trade'a na prawdziwych świecach: wpis w sesji, zero trade'ów, saldo bez zmian, wysyłka do Notion");
+    tagged(res, 'edycja', "backtest-176: drugie oznaczenie tego samego dnia zmienia powód w tej samej stronie Notion");
+    tagged(res, 'trade', "backtest-176: dzień z trade'em odmawia, trade idzie do Notion obok wpisu dnia bez trade'a");
+    const pages = await A.get('/__test/pages?ds=trades');
+    const txt = (p) => (p?.rich_text || p?.title || []).map((x) => x.plain_text ?? x.text?.content ?? '').join('');
+    const mine = pages.filter((p) => Object.values(p.p).some((v) => v?.type === 'rich_text' && txt(v).includes(`[${res.info?.sessionId}/`)));
+    const nt = mine.find((p) => txt(p.p['Sesja backtestu']).includes('/n20240312]'));
+    const pr = nt?.p || {};
+    let draw = null;
+    try { draw = JSON.parse(txt(pr.Rysunki)); } catch { draw = null; }
+    check("backtest-176: atrapa Notion: jedna strona dnia bez trade'a (Typ Backtest, Kierunek NO TRADE, data dnia, powód i notatka po edycji, rysunek z opisem, bez pól wyniku)",
+      mine.length === 2 && !!nt && pr.Typ?.select?.name === 'Backtest' && pr.Kierunek?.select?.name === 'NO TRADE' && /2024-03-12/.test(pr.Data?.date?.start || '') && /Dzień bez trade'a/.test(txt(pr['Notatki'])) && /notatka po edycji/.test(txt(pr['Notatki']))
+        && (draw?.d || []).length === 1 && draw.d[0].text.startsWith('CPI, brak sygnału') && pr['P&L $']?.number == null && pr.R?.number == null && pr['Cena wejścia']?.number == null,
+      `stron sesji ${mine.length} (oczekiwane 2: dzień + trade), Typ ${pr.Typ?.select?.name}, Kierunek ${pr.Kierunek?.select?.name}, Data ${pr.Data?.date?.start}, Notatki „${txt(pr['Notatki']).slice(0, 90)}”, rysunków ${(draw?.d || []).length}, P&L ${pr['P&L $']?.number}, R ${pr.R?.number}`);
+  }
+
   if (ONLY.includes('scenariusz')) {
     const res = await page('backtest-odbior.html', { timeoutMs: 600_000, shot: path.join(WYNIKI, 'H1-scenariusz.png') });
     report.scenario = res.info || {};
@@ -258,7 +279,7 @@ try {
   writeFileSync(path.join(WYNIKI, 'H1-e2e.json'), JSON.stringify(report, null, 1));
   const failed = results.filter((r) => !r.ok).length;
   // trzy liczby (zasada „dowód, nie status”): pominięte to sekcje spoza ONLY (domyślnie wszystkie dziewięć sekcji jest uruchamianych, więc 0)
-  const skippedSec = ['indeks', 'wydajnosc', 'scenariusz', 'L', '171', '172', '173', '174', '175'].filter((x) => !ONLY.includes(x));
+  const skippedSec = ['indeks', 'wydajnosc', 'scenariusz', 'L', '171', '172', '173', '174', '175', '176'].filter((x) => !ONLY.includes(x));
   console.log(`\n${results.length - failed} passed, ${failed} failed, ${skippedSec.length} skipped${skippedSec.length ? ` (${skippedSec.join(', ')})` : ''} (procesy ${pids.join(', ')} zatrzymane)`);
   process.exit(failed ? 1 : 0);
 }

@@ -62,7 +62,8 @@ export function normalizeTrades(rows) {
 
 // Pole „Sesja backtestu” = „<nazwa sesji> [<sessionId>/<tradeId>]” (lib/backtest-sync.mjs, ta sama reguła znacznika co MARKER_RE tam).
 // Brak znacznika (stary wpis Backtest, wpis ręczny) → null, w statystykach „Bez sesji”.
-const BT_MARKER_RE = /^(.*?)\s*\[(bt-[a-z0-9]{6,20})\/(t\d{1,9})\]\s*$/s;
+// t<n> = trade sesji, n<RRRRMMDD> = wpis „Dzień bez trade'a” (dir NO TRADE, poza statystykami: counted = false)
+const BT_MARKER_RE = /^(.*?)\s*\[(bt-[a-z0-9]{6,20})\/([tn]\d{1,9})\]\s*$/s;
 export function parseBtSession(s) {
   const m = typeof s === 'string' ? BT_MARKER_RE.exec(s) : null;
   return m ? { name: m[1].trim(), sessionId: m[2], tradeId: m[3] } : null;
